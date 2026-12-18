@@ -5,6 +5,7 @@ import {
   DeleteQueryDto,
   PatchExperienceDto,
   PatchProjectDto,
+  WorkContentSchema,
 } from './content.dto';
 
 describe('콘텐츠 입력 계약', () => {
@@ -75,6 +76,58 @@ describe('콘텐츠 입력 계약', () => {
     expect(
       DeleteQueryDto.schema.safeParse({ version: '2', force: 'true' }).success,
     ).toBe(false);
+  });
+
+  it('업무 사례의 슬러그, 안전한 이미지 경로와 본문 길이를 검사한다', () => {
+    const content = {
+      overview: [],
+      journey: [],
+      achievements: [],
+      architecture: [],
+      cases: [],
+      technologies: [],
+      retrospective: [],
+    };
+    expect(WorkContentSchema.parse(content)).toEqual(content);
+    const workCase = {
+      slug: 'case-1',
+      title: '사례',
+      summary: '',
+      isPublished: false,
+      sections: [{ title: '본문', description: '', imageSrc: '/case.webp' }],
+    };
+    expect(
+      WorkContentSchema.safeParse({ ...content, cases: [workCase] }).success,
+    ).toBe(true);
+    for (const cases of [
+      [workCase, workCase],
+      [{ ...workCase, slug: 'UpperCase' }],
+      [
+        {
+          ...workCase,
+          sections: [
+            { title: '본문', description: '', imageSrc: '//evil.example' },
+          ],
+        },
+      ],
+      [
+        {
+          ...workCase,
+          sections: [
+            {
+              title: '이미지',
+              description: '',
+              imageSrc: 'https://user@example.com/logo.png',
+            },
+          ],
+        },
+      ],
+      [{ ...workCase, summary: 'a'.repeat(10001) }],
+    ]) {
+      expect(WorkContentSchema.safeParse({ ...content, cases }).success).toBe(
+        false,
+      );
+    }
   });
 
   it('변경 이력의 빈 결과와 문단 강조를 보존하고 케이스 스터디 구조를 검사한다', () => {

@@ -113,9 +113,11 @@ export const projects = pgTable(
     ...orderedColumns(),
     slug: text('slug').notNull().unique('projects_slug_key'),
     title: text('title').notNull(),
-    category: text('category').$type<'major' | 'side' | 'etc'>().notNull(),
+    category: text('category')
+      .$type<'major' | 'side' | 'etc' | 'work'>()
+      .notNull(),
     template: text('template')
-      .$type<'case-study' | 'changelog' | 'none'>()
+      .$type<'case-study' | 'changelog' | 'none' | 'work'>()
       .notNull(),
     subtitle: text('subtitle'),
     description: text('description'),
@@ -149,11 +151,19 @@ export const projects = pgTable(
   (t) => [
     check(
       'CHK_projects_category',
-      sql`${t.category} IN ('major', 'side', 'etc')`,
+      sql`${t.category} IN ('major', 'side', 'etc', 'work')`,
     ),
     check(
       'CHK_projects_template',
-      sql`${t.template} IN ('case-study', 'changelog', 'none')`,
+      sql`${t.template} IN ('case-study', 'changelog', 'none', 'work')`,
+    ),
+    check(
+      'CHK_projects_work_pair',
+      sql`(${t.category} = 'work') = (${t.template} = 'work')`,
+    ),
+    check(
+      'CHK_projects_work_slug',
+      sql`${t.category} <> 'work' OR ${t.slug} <> 'etc'`,
     ),
     check('CHK_projects_order', sql`${t.sortOrder} BETWEEN 0 AND 100000`),
     check('CHK_projects_version', sql`${t.version} > 0`),

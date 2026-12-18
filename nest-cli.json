@@ -6,10 +6,6 @@
     "deleteOutDir": true,
     "assets": [
       {
-        "include": "database/seed-data.json",
-        "watchAssets": true
-      },
-      {
         "include": "database/migrations/**/*"
       }
     ]

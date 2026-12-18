@@ -28,7 +28,10 @@ const image = z
         !/[\\\s?#]/.test(v) &&
         !v.split('/').includes('..')
       );
-    return url.safeParse(v).success;
+    const parsed = url.safeParse(v);
+    if (!parsed.success) return false;
+    const { username, password } = new URL(parsed.data);
+    return !username && !password;
   }, 'http/https URL 또는 안전한 사이트 상대 경로만 허용합니다.')
   .describe('이미지 URL 또는 /로 시작하는 경로');
 const version = z
@@ -49,6 +52,11 @@ const flags = {
     .max(100000)
     .default(0)
     .describe('목록 표시 순서'),
+};
+// PATCH에서 생략된 공개 여부와 순서를 생성 기본값으로 덮어쓰지 않습니다.
+const patchFlags = {
+  isPublished: flags.isPublished.removeDefault(),
+  sortOrder: flags.sortOrder.removeDefault(),
 };
 const timestamps = {
   id,
@@ -101,6 +109,9 @@ export const SiteSchema = z.strictObject({
   updatedAt: z.iso.datetime(),
 });
 export class SiteDto extends createZodDto(SiteSchema) {}
+export class CreateSiteDto extends createZodDto(
+  z.strictObject({ data: SiteDataSchema }),
+) {}
 export class PatchSiteDto extends createZodDto(
   z.strictObject({
     version,
@@ -121,12 +132,7 @@ export const ExperienceSchema = ExperienceInputSchema.extend(timestamps);
 export class ExperienceDto extends createZodDto(ExperienceSchema) {}
 export class CreateExperienceDto extends createZodDto(ExperienceInputSchema) {}
 export class PatchExperienceDto extends createZodDto(
-  ExperienceInputSchema.extend({
-    isPublished: flags.isPublished.removeDefault(),
-    sortOrder: flags.sortOrder.removeDefault(),
-  })
-    .partial()
-    .extend({ version }),
+  ExperienceInputSchema.extend(patchFlags).partial().extend({ version }),
 ) {}
 export const TechGroupInputSchema = z.strictObject({
   title: text('기술 그룹 제목'),
@@ -141,12 +147,7 @@ export const TechGroupSchema = TechGroupInputSchema.extend(timestamps);
 export class TechGroupDto extends createZodDto(TechGroupSchema) {}
 export class CreateTechGroupDto extends createZodDto(TechGroupInputSchema) {}
 export class PatchTechGroupDto extends createZodDto(
-  TechGroupInputSchema.extend({
-    isPublished: flags.isPublished.removeDefault(),
-    sortOrder: flags.sortOrder.removeDefault(),
-  })
-    .partial()
-    .extend({ version }),
+  TechGroupInputSchema.extend(patchFlags).partial().extend({ version }),
 ) {}
 
 const section = z.strictObject({
@@ -224,16 +225,70 @@ export const ChangelogSchema = z.strictObject({
     .max(200),
 });
 export const EmptyContentSchema = z.strictObject({});
+const projectSlug = z
+  .string()
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+  .max(120);
+export const ProjectCategorySchema = z.enum(['major', 'side', 'etc', 'work']);
+const workText = z.strictObject({
+  title: text('제목'),
+  description: paragraph,
+});
+const workImageSection = workText.extend({
+  imageSrc: image.optional(),
+  alt: text('이미지 대체 텍스트').optional(),
+});
+const workCase = z.strictObject({
+  slug: projectSlug,
+  title: text('사례 제목'),
+  summary: paragraph,
+  isPublished: z.boolean(),
+  sections: z.array(workImageSection).max(50),
+});
+export const WorkContentSchema = z.strictObject({
+  overview: paragraphs,
+  journey: z.array(workText.extend({ period: text('기간') })).max(50),
+  achievements: z
+    .array(
+      z.strictObject({
+        value: text('성과 수치'),
+        label: text('성과 항목'),
+        description: paragraph,
+      }),
+    )
+    .max(50),
+  architecture: z.array(workImageSection).max(50),
+  cases: z
+    .array(workCase)
+    .max(50)
+    .refine(
+      (cases) => new Set(cases.map(({ slug }) => slug)).size === cases.length,
+      '사례 슬러그는 중복할 수 없습니다.',
+    ),
+  technologies: z
+    .array(
+      z.strictObject({
+        group: text('기술 그룹'),
+        names: text('기술 이름'),
+        description: paragraph,
+      }),
+    )
+    .max(50),
+  retrospective: z.array(workText).max(50),
+});
+export const projectContentSchemas = {
+  'case-study': CaseStudySchema,
+  changelog: ChangelogSchema,
+  work: WorkContentSchema,
+  none: EmptyContentSchema,
+};
+
 export const ProjectInputSchema = z.strictObject({
-  slug: z
-    .string()
-    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
-    .max(120)
-    .describe('공개 상세 주소의 고유 슬러그'),
+  slug: projectSlug.describe('공개 상세 주소의 고유 슬러그'),
   title: text('프로젝트 제목'),
-  category: z.enum(['major', 'side', 'etc']).describe('프로젝트 분류'),
+  category: ProjectCategorySchema.describe('프로젝트 분류'),
   template: z
-    .enum(['case-study', 'changelog', 'none'])
+    .enum(['case-study', 'changelog', 'none', 'work'])
     .describe('상세 콘텐츠 템플릿. content는 템플릿과 일치해야 합니다.'),
   subtitle: text('부제').nullable().default(null),
   description: paragraph.nullable().default(null),
@@ -255,7 +310,7 @@ export const ProjectInputSchema = z.strictObject({
   keywords: labels.default([]),
   techStack: labels.default([]),
   content: z
-    .union([CaseStudySchema, ChangelogSchema, EmptyContentSchema])
+    .union(Object.values(projectContentSchemas))
     .describe('템플릿별 상세 콘텐츠. 중첩 객체와 배열은 통째로 교체합니다.'),
   seo: z
     .strictObject({
@@ -286,18 +341,15 @@ export class PatchProjectDto extends createZodDto(
       techStack: ProjectInputSchema.shape.techStack.removeDefault(),
       seo: ProjectInputSchema.shape.seo.removeDefault(),
       showOnHome: ProjectInputSchema.shape.showOnHome.removeDefault(),
-      isPublished: flags.isPublished.removeDefault(),
-      sortOrder: flags.sortOrder.removeDefault(),
+      ...patchFlags,
     })
     .partial()
     .extend({ version }),
 ) {}
 export class ProjectQueryDto extends createZodDto(
   z.strictObject({
-    category: z
-      .enum(['major', 'side', 'etc'])
-      .optional()
-      .describe('선택한 분류만 조회합니다.'),
+    category:
+      ProjectCategorySchema.optional().describe('선택한 분류만 조회합니다.'),
   }),
 ) {}
 export class DeleteQueryDto extends createZodDto(

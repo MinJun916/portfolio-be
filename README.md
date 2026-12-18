@@ -3,7 +3,31 @@
 NestJS 11 + PostgreSQL 기반 포트폴리오 콘텐츠 API입니다. 프론트 저장소와 화면 연결은 포함하지 않습니다.
 Swagger UI는 `/docs`, OpenAPI JSON은 `/docs-json`입니다. DTO 검증과 Swagger가 같은 Zod 스키마를 사용합니다.
 
-## 로컬 실행
+## Docker 개발 서버
+
+Docker Desktop을 실행합니다. 처음 설정할 때만 `.env.dev.example`을 `.env.dev`로 복사하고 로컬 값을 채웁니다. `POSTGRES_PASSWORD`와 `DATABASE_URL`의 비밀번호를 맞추고 `JWT_SECRET`은 `openssl rand -hex 32`로 생성합니다. 컨테이너에서는 `db:5432`, Mac에서는 `127.0.0.1:5433`으로 개발 DB에 접속합니다. 운영용 `.env`와 개발용 `.env.dev`는 별도이며 실제 값은 Git과 이미지에서 제외합니다.
+
+```bash
+# 시작 및 의존성 변경 후 재빌드
+docker compose --env-file .env.dev -f compose.dev.yaml up -d --build --wait
+# 로그 확인
+docker compose --env-file .env.dev -f compose.dev.yaml logs -f api
+# 종료 (DB 볼륨 유지)
+docker compose --env-file .env.dev -f compose.dev.yaml down
+```
+
+시작 시 개발 DB에 마이그레이션을 적용하고 `src` 수정 시 Nest를 자동 재시작합니다. 기본 주소는 [상태 확인](http://localhost:3001/health)과 [Swagger](http://localhost:3001/docs)입니다. 프론트의 `.env.local`에는 `NEXT_PUBLIC_API_URL=http://localhost:3001/api/v1`을 설정합니다.
+
+새 개발 DB에서는 관리자 계정을 한 번 만든 뒤 `/admin/site`에서 사이트 정보를 등록합니다.
+
+```bash
+read -r -s ADMIN_PASSWORD
+export ADMIN_PASSWORD
+docker compose --env-file .env.dev -f compose.dev.yaml exec -e ADMIN_EMAIL=admin@example.com -e ADMIN_PASSWORD api npm run admin:create
+unset ADMIN_PASSWORD
+```
+
+## 로컬 Node.js 실행
 
 Node.js 24, PostgreSQL 18을 사용합니다. `.env.example`을 `.env`로 복사하고 DB 비밀번호를 임의 값으로 교체합니다.
 `POSTGRES_PASSWORD`와 `DATABASE_URL`의 비밀번호를 맞추세요. 비밀번호에 특수 문자가 있으면 URL 부분을 인코딩합니다.
@@ -18,13 +42,19 @@ npm ci
 docker compose up -d --wait db
 npm run build
 npm run db:migrate
-npm run db:seed
 npm run start:dev
 ```
 
-초기 데이터는 프로젝트 6개, 활동 이력 5개, 기술 그룹 6개와 사이트 공통 콘텐츠입니다.
-시드는 명시적으로 실행하며 기존 ID/슬러그가 있으면 편집 내용을 덮어쓰지 않습니다. 삭제한 초기 항목은 재시드 시 복원될 수 있습니다.
+새 DB에서는 관리자를 만든 뒤 프론트의 `/admin/site`에서 사이트 정보를 처음 등록합니다. 등록하기 전에는 사이트 정보와 홈 조회가 404를 반환합니다.
 이미지는 URL/기존 프론트 상대 경로만 저장합니다. 업로드·이미지 프록시는 제공하지 않습니다.
+
+## 업무 경험 등록
+
+기존 DB는 백엔드를 빌드하고 `npm run db:migrate`를 실행한 다음 새 API와 프론트를 배포합니다. 배포 워크플로는 API를 교체하기 전에 마이그레이션을 실행합니다. 기존 프로젝트 데이터는 유지됩니다.
+
+- 직접 작성하려면 `/admin/projects`에서 **새 업무 경험**을 선택합니다.
+- 편집 화면에서 본문과 회고를 검토하고 공개할 사례만 **사례 공개**를 선택합니다. 하단에서 회사 **공개**를 선택한 뒤 저장합니다. **홈에 표시**는 홈 노출만 제어합니다.
+- 공개 주소는 `/projects/beatbuddy`와 `/projects/beatbuddy/qr-scanner` 형태입니다. 회사 한 건의 본문과 사례가 같은 JSONB에 저장되므로 사례 주소를 바꾸면 이전 링크가 더 이상 열리지 않습니다.
 
 ## 관리자 생성과 인증
 
@@ -81,7 +111,7 @@ npm run db:migrate
 이미 실행한 SQL·snapshot·journal은 수정하지 않고 새 migration을 추가합니다. 기본 migrator는 기록된 hash의 변경을 Flyway처럼 자동 검증하지 않으므로 적용 파일을 불변으로 유지해야 합니다. 운영에서는 `drizzle-kit push`를 사용하지 않습니다.
 
 기존 `InitialSchema1780857600000` migration이 적용된 DB는 초기 Drizzle SQL이 기존 6개 테이블을 확인한 뒤 데이터·기존 migration 이력을 보존하고 Drizzle 이력을 기록합니다. 부분 적용 또는 알려지지 않은 기존 스키마는 실패하므로 백업 후 상태를 확인해야 합니다. 신규 DB는 같은 SQL로 전체 스키마를 생성합니다.
-초기 데이터와 관리자 생성은 별도 명령이며 `DATABASE_URL`, `JWT_SECRET` 등 배포 env는 동일합니다.
+관리자 생성은 별도 명령이며 `DATABASE_URL`, `JWT_SECRET` 등 배포 env는 동일합니다.
 
 ## API 계약
 
@@ -98,14 +128,32 @@ npm run db:migrate
 관리자 경로는 `/api/v1/admin` 아래에 있습니다.
 
 - `auth`: POST 로그인/로그아웃, GET `me`, PATCH `password`.
-- `site`: GET 조회, PATCH 전체 `data` 교체.
+- `site`: GET 조회, POST 최초 등록(이미 존재하면 409), PATCH 전체 `data` 교체.
 - `projects`, `experiences`, `tech-groups`: GET 목록/`:id`, POST 생성, PATCH `:id`, DELETE `:id?version=현재버전`.
 - 각 목록의 PATCH `order`: `{ "items": [{ "id": "UUID", "version": 1 }] }`로 비공개 항목을 포함한 전체 목록의 순서를 변경합니다.
 
 생성 기본값은 비공개입니다. PATCH에는 조회한 `version`이 필수이며, 수정/순서 변경 성공 시 1 증가합니다. 버전 충돌은 409입니다.
 제공한 객체/배열은 필드 전체를 교체하고 생략한 필드는 유지합니다. 공개 중인 항목을 수정하면 즉시 반영됩니다. DELETE는 영구 삭제입니다.
-프로젝트 슬러그는 생성 이후 변경할 수 없습니다. 상세 템플릿은 `case-study`, `changelog`, `none`이며 본문이 해당 스키마와 일치해야 합니다.
+프로젝트 슬러그는 생성 이후 변경할 수 없습니다. 상세 템플릿은 `case-study`, `changelog`, `none`, `work`이며 본문이 해당 스키마와 일치해야 합니다.
 본문은 순서 있는 문단/목록과 `**강조**` 문자열을 유지합니다. 임의 HTML·새 화면 템플릿은 실행하지 않습니다. 요청 본문 한도는 1MB입니다.
+
+업무는 `category`와 `template`을 함께 `work`로 지정합니다. `GET /api/v1/projects?category=work`는 업무 카드를 조회하며 상세 본문을 제외합니다. `GET /api/v1/projects/:slug`는 업무 상세와 공개 사례의 섹션을 반환합니다. 관리자 상세에서는 비공개 사례도 조회할 수 있습니다.
+
+업무 `content`에는 아래 일곱 배열이 필요하며 빈 배열을 저장할 수 있습니다. 개요는 최대 100개, 나머지 배열은 최대 50개입니다.
+
+| 필드 | 배열 항목 |
+| --- | --- |
+| `overview` | 문단 문자열 |
+| `journey` | `period`, `title`, `description` |
+| `achievements` | `value`, `label`, `description` |
+| `architecture` | `title`, `description`, 선택 `imageSrc`, `alt` |
+| `cases` | `slug`, `title`, `summary`, `isPublished`, `sections` (architecture와 같은 항목 형식) |
+| `technologies` | `group`, `names`, `description` |
+| `retrospective` | `title`, `description` |
+
+사례 슬러그는 업무 안에서 고유해야 합니다. 업무의 `etc` 슬러그는 기존 상세 경로에서 사용하므로 예약되어 있습니다.
+공통 문단, 설명과 요약은 최대 10,000자이며 제목, 기간, 성과 수치·항목, 기술 그룹·이름, 이미지 대체 텍스트는 최대 500자입니다.
+
 400 입력 오류, 401 인증 오류, 404 없음, 409 충돌, 413 본문 초과, 429 요청 제한, 503 DB 연결 오류를 구분합니다.
 전체 필드·필수 여부·성공/오류 응답은 Swagger를 확인하세요.
 
@@ -119,7 +167,7 @@ npx eslint src --no-fix
 TEST_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/portfolio_test npm run test:integration
 ```
 
-통합 테스트는 CI에서 자동 실행하지 않고, DB 스키마·쿼리를 수정할 때 위 명령으로 수동 실행합니다. 실제 PostgreSQL에서 JWT 서명/만료/claims, 토큰 폐기, CRUD, 공개 필터, 버전 충돌, 순서 변경의 롤백, 재시드 보존, migration 중복 실행 방지·기존 DB 채택·부분 스키마 거절과 DDL 롤백, 동시 비밀번호 변경, Swagger 참조와 응답 계약을 확인합니다.
+통합 테스트는 CI에서 자동 실행하지 않고, DB 스키마·쿼리를 수정할 때 위 명령으로 수동 실행합니다. 실제 PostgreSQL에서 JWT 서명/만료/claims, 토큰 폐기, CRUD, 공개 필터, 버전 충돌, 순서 변경의 롤백, 사이트 최초 등록과 중복 방지, migration 중복 실행 방지·기존 DB 채택·부분 스키마 거절과 DDL 롤백, 동시 비밀번호 변경, Swagger 참조와 응답 계약을 확인합니다.
 운영 의존성은 NestJS 11을 유지하며 Swagger의 js-yaml을 5.4.3으로 고정해 알려진 YAML 처리 취약점을 해결합니다.
 
 ## 자동 배포
@@ -221,10 +269,9 @@ printf '%s' "$GHCR_TOKEN" | sudo docker login ghcr.io -u YOUR_GITHUB_USERNAME --
 unset GHCR_TOKEN
 ```
 
-업데이트는 위의 pull → DB 준비 → migration → API 실행 순서로 적용합니다. 초기 콘텐츠 주입과 관리자 생성은 아래 명령으로 한 번 실행합니다.
+업데이트는 위의 pull → DB 준비 → migration → API 실행 순서로 적용합니다. 아래 명령으로 관리자를 한 번 생성한 뒤 어드민에서 콘텐츠를 작성합니다.
 
 ```bash
-sudo docker compose exec api npm run db:seed
 # 관리자 비밀번호는 명령줄에 쓰지 않고 입력한 환경 변수로 전달
 read -r -s ADMIN_PASSWORD
 export ADMIN_PASSWORD

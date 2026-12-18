@@ -24,11 +24,11 @@ import {
 } from '../database/schema';
 import type { Project } from '../database/schema';
 import {
-  CaseStudySchema,
-  ChangelogSchema,
-  EmptyContentSchema,
+  CreateSiteDto,
   PatchSiteDto,
+  projectContentSchemas,
   ReorderDto,
+  WorkContentSchema,
 } from './content.dto';
 
 type ContentTable = typeof experiences | typeof techGroups | typeof projects;
@@ -43,6 +43,16 @@ export class ContentService {
       .from(siteContent)
       .where(eq(siteContent.id, 1));
     if (!site) throw new NotFoundException('사이트 콘텐츠가 없습니다.');
+    return site;
+  }
+
+  async createSite({ data }: CreateSiteDto) {
+    const [site] = await this.database.db
+      .insert(siteContent)
+      .values({ id: 1, data })
+      .onConflictDoNothing()
+      .returning();
+    if (!site) throw new ConflictException('이미 등록된 사이트입니다.');
     return site;
   }
 
@@ -94,7 +104,15 @@ export class ContentService {
       .from(projects)
       .where(and(eq(projects.slug, slug), eq(projects.isPublished, true)));
     if (!project) throw new NotFoundException('공개된 프로젝트가 없습니다.');
-    return project;
+    if (project.template !== 'work') return project;
+    const content = WorkContentSchema.parse(project.content);
+    return {
+      ...project,
+      content: {
+        ...content,
+        cases: content.cases.filter(({ isPublished }) => isPublished),
+      },
+    };
   }
 
   async home() {
@@ -143,18 +161,19 @@ export class ContentService {
     try {
       const contentTable: ContentTable = table;
       return await this.database.db.transaction(async (tx) => {
-        const [current] = await tx
-          .select()
-          .from(contentTable)
-          .where(eq(contentTable.id, id));
-        if (!current) throw new NotFoundException('콘텐츠가 없습니다.');
-        if (current.version !== body.version)
-          throw new ConflictException(
-            '콘텐츠가 변경되었습니다. 다시 조회해 주세요.',
-          );
         const { version, ...changes } = body;
-        if (table === projects)
+        if (table === projects) {
+          const [current] = await tx
+            .select()
+            .from(projects)
+            .where(eq(projects.id, id));
+          if (!current) throw new NotFoundException('콘텐츠가 없습니다.');
+          if (current.version !== version)
+            throw new ConflictException(
+              '콘텐츠가 변경되었습니다. 다시 조회해 주세요.',
+            );
           this.validateProject({ ...current, ...changes });
+        }
         const [item] = await tx
           .update(contentTable)
           .set({
@@ -185,7 +204,7 @@ export class ContentService {
 
   async reorder(table: ContentTable, body: ReorderDto) {
     return this.database.db.transaction(async (tx) => {
-      // ponytail: whole-table reorder lock; use list-scoped locking if concurrent editing throughput requires it.
+      // 전체 목록을 검증하는 동안 다른 쓰기를 막습니다.
       await tx.execute(sql`LOCK TABLE ${table} IN SHARE ROW EXCLUSIVE MODE`);
       const existing = await tx.select({ id: table.id }).from(table);
       const ids = new Set(body.items.map((item) => item.id));
@@ -223,12 +242,17 @@ export class ContentService {
   private validateProject(project: object) {
     if (!('template' in project) || !('content' in project))
       throw new BadRequestException('프로젝트 템플릿과 콘텐츠가 필요합니다.');
+    const isWorkCategory = 'category' in project && project.category === 'work';
+    if (isWorkCategory !== (project.template === 'work')) {
+      throw new BadRequestException(
+        '업무의 분류와 템플릿은 함께 work로 지정해야 합니다.',
+      );
+    }
+    if (isWorkCategory && 'slug' in project && project.slug === 'etc') {
+      throw new BadRequestException('etc는 예약된 업무 슬러그입니다.');
+    }
     const schema =
-      project.template === 'case-study'
-        ? CaseStudySchema
-        : project.template === 'changelog'
-          ? ChangelogSchema
-          : EmptyContentSchema;
+      projectContentSchemas[project.template as Project['template']];
     const result = schema.safeParse(project.content);
     if (!result.success) throw new ZodValidationException(result.error);
   }

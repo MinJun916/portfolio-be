@@ -13,15 +13,9 @@ import { hashPassword } from './auth/password';
 import { configureApp } from './setup';
 import { createDatabase } from './database/database';
 import { runMigrations } from './database/migrate';
-import {
-  adminAccounts,
-  adminSessions,
-  projects,
-  siteContent,
-} from './database/schema';
+import { adminAccounts, adminSessions, projects } from './database/schema';
 import { AuthService } from './auth/auth.service';
 import * as passwords from './auth/password';
-import { seed } from './database/seed';
 import {
   ExperienceDto,
   ExperienceSchema,
@@ -33,6 +27,7 @@ import {
   SiteDto,
   TechGroupDto,
   TechGroupSchema,
+  WorkContentSchema,
 } from './content/content.dto';
 
 type Envelope<T> = {
@@ -109,7 +104,6 @@ describe('실제 PostgreSQL API 계약', () => {
     await db.$client.query(
       'TRUNCATE admin_sessions, admin_accounts, experiences, tech_groups, projects, site_content CASCADE',
     );
-    await seed(db);
     await db.insert(adminAccounts).values({
       email: 'admin@example.com',
       passwordHash: await hashPassword(password),
@@ -129,12 +123,12 @@ describe('실제 PostgreSQL API 계약', () => {
     if (db) await db.$client.end();
   });
 
-  it('초기 데이터와 응답을 검증하고 재시드가 편집 내용을 덮어쓰지 않는다', async () => {
+  it('마이그레이션 재실행과 빈 사이트의 응답을 검증한다', async () => {
     const history = await db.$client.query<{
       hash: string;
       created_at: string;
     }>('SELECT hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id');
-    expect(history.rows).toHaveLength(1);
+    expect(history.rows).toHaveLength(2);
     expect(history.rows[0].hash).toMatch(/^[a-f0-9]{64}$/);
     await runMigrations(db);
     expect(
@@ -146,41 +140,9 @@ describe('실제 PostgreSQL API 계약', () => {
     ).toEqual(history.rows);
     const health = await request('/health');
     expect(health.body).toEqual({ success: true, data: { status: 'ok' } });
-    const home = await request<HomeResponse>('/api/v1/home');
-    expect(home.status).toBe(200);
-    expect(HomeDto.schema.safeParse(home.body.data).success).toBe(true);
-    expect(home.body.data.experiences).toHaveLength(5);
-    expect(home.body.data.techGroups).toHaveLength(6);
-    expect(home.body.data.projects).toHaveLength(3);
-    const projectList = await request<ProjectDto[]>('/api/v1/projects');
-    expect(projectList.body.data).toHaveLength(6);
-    expect(
-      projectList.body.data.every((project) => !('content' in project)),
-    ).toBe(true);
-    for (const project of await db.select().from(projects)) {
-      const detail = await request<ProjectDto>(
-        `/api/v1/projects/${project.slug}`,
-      );
-      expect(ProjectSchema.safeParse(detail.body.data).success).toBe(true);
-      expect(detail.body.data.content).toEqual(project.content);
-    }
-    const [original] = await db
-      .select()
-      .from(siteContent)
-      .where(eq(siteContent.id, 1));
-    expect(SiteDataSchema.safeParse(original.data).success).toBe(true);
-    await db
-      .update(siteContent)
-      .set({ version: 9 })
-      .where(eq(siteContent.id, 1));
-    await seed(db);
-    expect(
-      (await db.select().from(siteContent).where(eq(siteContent.id, 1)))[0]
-        .version,
-    ).toBe(9);
-    expect((await db.select({ count: count() }).from(projects))[0].count).toBe(
-      6,
-    );
+    expect((await request('/api/v1/home')).status).toBe(404);
+    expect((await request('/api/v1/site')).status).toBe(404);
+    expect((await request('/api/v1/projects')).body.data).toEqual([]);
   });
 
   it('Bearer JWT 인증과 Origin 없는 요청·로그인 실패 응답을 검증한다', async () => {
@@ -330,6 +292,56 @@ describe('실제 PostgreSQL API 계약', () => {
       .where(eq(adminAccounts.id, account.id));
   });
 
+  it('관리자가 빈 사이트를 처음 저장하고 중복 등록으로 덮어쓸 수 없다', async () => {
+    const path = '/api/v1/admin/site';
+    const data = SiteDataSchema.parse({
+      profile: {
+        displayName: '테스트',
+        brandName: 'Test',
+        email: 'test@example.com',
+        githubUrl: 'https://github.com',
+        copyright: 'Test',
+      },
+      hero: { eyebrow: '소개', title: '홈', description: '', ctaLabel: '보기' },
+      about: { title: '소개', paragraphs: [] },
+      contact: { title: '연락', description: '', message: '' },
+      seo: { title: '사이트', description: '설명' },
+      sections: {
+        experience: '경험',
+        techStack: '기술',
+        projects: '프로젝트',
+        sideProjects: '개인',
+        projectsPageTitle: '목록',
+        projectsPageDescription: '',
+        majorProjectsDescription: '',
+        sideProjectsDescription: '',
+        etcProjects: '기타',
+        etcProjectsDescription: '',
+      },
+    });
+    expect((await request(path)).status).toBe(404);
+    expect((await request(path, 'POST', { data }, { token: '' })).status).toBe(
+      401,
+    );
+    expect((await request(path, 'POST', { data: {} })).status).toBe(400);
+    const created = await request<SiteDto>(path, 'POST', { data });
+    expect(created.status).toBe(201);
+    expect(created.body.data.version).toBe(1);
+    const duplicate = await request(path, 'POST', {
+      data: { ...data, about: { title: '변경', paragraphs: [] } },
+    });
+    expect(duplicate.status).toBe(409);
+    const home = await request<HomeResponse>('/api/v1/home');
+    expect(home.status).toBe(200);
+    expect(HomeDto.schema.parse(home.body.data)).toEqual({
+      site: created.body.data,
+      experiences: [],
+      techGroups: [],
+      projects: [],
+    });
+    expect(home.body.data.site.data).toEqual(data);
+  });
+
   it('프로젝트 공개·버전 충돌·입력 거절·삭제 동작을 검증한다', async () => {
     const created = await request<ProjectDto>(
       '/api/v1/admin/projects',
@@ -427,6 +439,97 @@ describe('실제 PostgreSQL API 계약', () => {
     );
   });
 
+  it('업무 상세에서 공개 사례만 반환하고 목록에는 본문을 포함하지 않는다', async () => {
+    const content = WorkContentSchema.parse({
+      overview: ['업무 소개'],
+      journey: [],
+      achievements: [],
+      architecture: [],
+      cases: [
+        {
+          slug: 'published',
+          title: '공개 사례',
+          summary: '공개 요약',
+          isPublished: true,
+          sections: [
+            { title: '공개 본문', description: '설명', imageSrc: '/case.webp' },
+          ],
+        },
+        {
+          slug: 'draft',
+          title: '비공개 사례',
+          summary: '비공개 요약',
+          isPublished: false,
+          sections: [{ title: '비공개 본문', description: '설명' }],
+        },
+      ],
+      technologies: [],
+      retrospective: [],
+    });
+    const input = {
+      slug: 'integration-work',
+      title: '업무',
+      category: 'work',
+      template: 'work',
+      showOnHome: true,
+      content,
+    };
+    const endpoint = '/api/v1/admin/projects';
+    const publicEndpoint = '/api/v1/projects/integration-work';
+    expect(
+      (await request(endpoint, 'POST', { ...input, category: 'side' })).status,
+    ).toBe(400);
+    expect(
+      (await request(endpoint, 'POST', { ...input, slug: 'etc' })).status,
+    ).toBe(400);
+    const created = await request<ProjectDto>(endpoint, 'POST', input);
+    expect(created.status).toBe(201);
+    const adminDetail = `${endpoint}/${created.body.data.id}`;
+    expect((await request(publicEndpoint)).status).toBe(404);
+    expect(
+      (await request(adminDetail, 'PATCH', { version: 1, category: 'side' }))
+        .status,
+    ).toBe(400);
+    expect(
+      (await request(adminDetail, 'PATCH', { version: 1, isPublished: true }))
+        .status,
+    ).toBe(200);
+
+    const listed = await request<ProjectDto[]>(
+      '/api/v1/projects?category=work',
+      'GET',
+      undefined,
+      { token: '' },
+    );
+    expect(listed.status).toBe(200);
+    expect(listed.body.data).toEqual([
+      expect.objectContaining({ slug: input.slug }),
+    ]);
+    expect(listed.body.data[0]).not.toHaveProperty('content');
+    const home = await request<HomeResponse>('/api/v1/home', 'GET', undefined, {
+      token: '',
+    });
+    const homeCard = home.body.data.projects.find(
+      ({ slug }) => slug === input.slug,
+    );
+    expect(homeCard).toBeDefined();
+    expect(homeCard).not.toHaveProperty('content');
+    const detail = await request<ProjectDto>(publicEndpoint, 'GET', undefined, {
+      token: '',
+    });
+    expect(detail.status).toBe(200);
+    expect(detail.body.data.content).toEqual({
+      ...content,
+      cases: [content.cases[0]],
+    });
+    expect((await request<ProjectDto>(adminDetail)).body.data.content).toEqual(
+      content,
+    );
+    expect((await request(`${adminDetail}?version=2`, 'DELETE')).status).toBe(
+      200,
+    );
+  });
+
   it('활동 이력·기술 그룹 CRUD와 JSON 배열의 전체 교체를 검증한다', async () => {
     const experience = await request<ExperienceDto>(
       '/api/v1/admin/experiences',
@@ -485,6 +588,22 @@ describe('실제 PostgreSQL API 계약', () => {
   });
 
   it('전체 순서 변경의 원자성과 사이트 수정 충돌을 검증한다', async () => {
+    await db.insert(projects).values([
+      {
+        slug: 'first',
+        title: '첫 번째',
+        category: 'major',
+        template: 'none',
+        sortOrder: 0,
+      },
+      {
+        slug: 'second',
+        title: '두 번째',
+        category: 'side',
+        template: 'none',
+        sortOrder: 1,
+      },
+    ]);
     const list = await request<ProjectDto[]>('/api/v1/admin/projects');
     const items = list.body.data
       .map(({ id, version }) => ({ id, version }))

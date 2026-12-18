@@ -4,6 +4,7 @@ import { ApiErrors, ApiResult } from '../common/api';
 import {
   HomeDto,
   ProjectCardDto,
+  ProjectCategorySchema,
   ProjectDto,
   ProjectQueryDto,
   SiteDto,
@@ -47,7 +48,7 @@ export class PublicContentController {
   @ApiQuery({
     name: 'category',
     required: false,
-    enum: ['major', 'side', 'etc'],
+    enum: ProjectCategorySchema.options,
     description: '프로젝트 분류',
   })
   @ApiResult(ProjectCardDto, { array: true })
@@ -60,7 +61,7 @@ export class PublicContentController {
   @ApiOperation({
     summary: '공개 프로젝트 상세 조회',
     description:
-      '슬러그로 공개 프로젝트와 템플릿별 상세 콘텐츠를 조회합니다. 비공개 또는 존재하지 않는 프로젝트는 404입니다.',
+      '슬러그로 공개 프로젝트와 템플릿별 상세 콘텐츠를 조회합니다. 업무는 공개된 사례와 해당 본문만 반환합니다. 비공개 또는 존재하지 않는 프로젝트는 404입니다.',
   })
   @ApiParam({
     name: 'slug',

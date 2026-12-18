@@ -439,28 +439,44 @@ describe('실제 PostgreSQL API 계약', () => {
     );
   });
 
-  it('업무 상세에서 공개 사례만 반환하고 목록에는 본문을 포함하지 않는다', async () => {
+  it('업무 다이어그램의 저장과 수정, 공개 사례 필터링을 검증한다', async () => {
+    const platform = {
+      title: '서비스 구조',
+      description: '설명',
+      diagramId: 'platform',
+    } as const;
+    const legacyArchitecture = { title: '보조 구조', description: '텍스트' };
+    const caseImage = {
+      title: '공개 본문',
+      description: '설명',
+      imageSrc: '/case.webp',
+      alt: '사례 화면',
+    };
     const content = WorkContentSchema.parse({
       overview: ['업무 소개'],
       journey: [],
       achievements: [],
-      architecture: [],
+      architecture: [platform, legacyArchitecture],
       cases: [
         {
           slug: 'published',
           title: '공개 사례',
           summary: '공개 요약',
           isPublished: true,
-          sections: [
-            { title: '공개 본문', description: '설명', imageSrc: '/case.webp' },
-          ],
+          sections: [{ ...caseImage, diagramId: 'qr-scanner' }],
         },
         {
           slug: 'draft',
           title: '비공개 사례',
           summary: '비공개 요약',
           isPublished: false,
-          sections: [{ title: '비공개 본문', description: '설명' }],
+          sections: [
+            {
+              title: '비공개 본문',
+              description: '설명',
+              diagramId: 'ticket-refund',
+            },
+          ],
         },
       ],
       technologies: [],
@@ -482,8 +498,24 @@ describe('실제 PostgreSQL API 계약', () => {
     expect(
       (await request(endpoint, 'POST', { ...input, slug: 'etc' })).status,
     ).toBe(400);
+    for (const invalidDiagram of [
+      { diagramId: 'unregistered' },
+      { diagramId: '<script>alert(1)</script>' },
+      { diagramId: 'https://example.com/diagram.svg' },
+      { diagramHtml: '<script>alert(1)</script>' },
+    ]) {
+      const rejected = await request(endpoint, 'POST', {
+        ...input,
+        content: {
+          ...content,
+          architecture: [{ ...platform, ...invalidDiagram }],
+        },
+      });
+      expect(rejected.status).toBe(400);
+    }
     const created = await request<ProjectDto>(endpoint, 'POST', input);
     expect(created.status).toBe(201);
+    expect(created.body.data.content).toEqual(content);
     const adminDetail = `${endpoint}/${created.body.data.id}`;
     expect((await request(publicEndpoint)).status).toBe(404);
     expect(
@@ -514,9 +546,9 @@ describe('실제 PostgreSQL API 계약', () => {
     );
     expect(homeCard).toBeDefined();
     expect(homeCard).not.toHaveProperty('content');
-    const detail = await request<ProjectDto>(publicEndpoint, 'GET', undefined, {
-      token: '',
-    });
+    const getPublic = () =>
+      request<ProjectDto>(publicEndpoint, 'GET', undefined, { token: '' });
+    const detail = await getPublic();
     expect(detail.status).toBe(200);
     expect(detail.body.data.content).toEqual({
       ...content,
@@ -525,7 +557,43 @@ describe('실제 PostgreSQL API 계약', () => {
     expect((await request<ProjectDto>(adminDetail)).body.data.content).toEqual(
       content,
     );
-    expect((await request(`${adminDetail}?version=2`, 'DELETE')).status).toBe(
+
+    const invalidPatch = await request(adminDetail, 'PATCH', {
+      version: 2,
+      content: {
+        ...content,
+        cases: [
+          {
+            ...content.cases[0],
+            sections: [{ ...caseImage, diagramId: 'javascript:alert(1)' }],
+          },
+        ],
+      },
+    });
+    expect(invalidPatch.status).toBe(400);
+
+    const updatedContent = {
+      ...content,
+      architecture: [
+        legacyArchitecture,
+        { ...platform, diagramId: 'deployment' },
+      ],
+      cases: [{ ...content.cases[0], sections: [caseImage] }, content.cases[1]],
+    };
+    const updated = await request<ProjectDto>(adminDetail, 'PATCH', {
+      version: 2,
+      content: updatedContent,
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.version).toBe(3);
+    expect((await request<ProjectDto>(adminDetail)).body.data.content).toEqual(
+      updatedContent,
+    );
+    expect((await getPublic()).body.data.content).toEqual({
+      ...updatedContent,
+      cases: [updatedContent.cases[0]],
+    });
+    expect((await request(`${adminDetail}?version=3`, 'DELETE')).status).toBe(
       200,
     );
   });

@@ -146,12 +146,13 @@ npm run db:migrate
 | `overview` | 문단 문자열 |
 | `journey` | `period`, `title`, `description` |
 | `achievements` | `value`, `label`, `description` |
-| `architecture` | `title`, `description`, 선택 `imageSrc`, `alt` |
+| `architecture` | `title`, `description`, 선택 `imageSrc`, `alt`, `diagramId` |
 | `cases` | `slug`, `title`, `summary`, `isPublished`, `sections` (architecture와 같은 항목 형식) |
 | `technologies` | `group`, `names`, `description` |
 | `retrospective` | `title`, `description` |
 
 사례 슬러그는 업무 안에서 고유해야 합니다. 업무의 `etc` 슬러그는 기존 상세 경로에서 사용하므로 예약되어 있습니다.
+`diagramId`는 `platform`, `deployment`, `qr-scanner`, `ticket-refund`, `ai-curation`, `mobile-integration`, `infra-optimization` 중 하나입니다.
 공통 문단, 설명과 요약은 최대 10,000자이며 제목, 기간, 성과 수치·항목, 기술 그룹·이름, 이미지 대체 텍스트는 최대 500자입니다.
 
 400 입력 오류, 401 인증 오류, 404 없음, 409 충돌, 413 본문 초과, 429 요청 제한, 503 DB 연결 오류를 구분합니다.

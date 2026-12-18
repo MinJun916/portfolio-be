@@ -1,0 +1,9 @@
+FROM node:24-bookworm-slim
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --include=dev && chown node:node /app
+COPY nest-cli.json tsconfig*.json ./
+USER node
+# 마이그레이션을 실행하기 전에 개발 DB 주소만 허용합니다.
+CMD node -e 'const u = URL.parse(process.env.DATABASE_URL); if (u?.host !== "db:5432" || u.search) throw Error("Use db:5432 in .env.dev")' \
+    && npm run build && npm run db:migrate && exec npm run start:dev

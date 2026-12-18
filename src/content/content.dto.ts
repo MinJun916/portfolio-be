@@ -237,6 +237,18 @@ const workText = z.strictObject({
 const workImageSection = workText.extend({
   imageSrc: image.optional(),
   alt: text('이미지 대체 텍스트').optional(),
+  diagramId: z
+    .enum([
+      'platform',
+      'deployment',
+      'qr-scanner',
+      'ticket-refund',
+      'ai-curation',
+      'mobile-integration',
+      'infra-optimization',
+    ])
+    .optional()
+    .describe('등록된 다이어그램 식별자'),
 });
 const workCase = z.strictObject({
   slug: projectSlug,
